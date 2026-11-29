@@ -34,7 +34,7 @@ class Config:
     # profile
     w: int = 5
     n: int = 10
-    mode: str = "only_forward"
+    # mode: str = "only_forward"
 
 
 def parse_args() -> Config:
@@ -92,7 +92,7 @@ if cfg.mode == "forward_backward":
     mean_fb = np.mean(standtime_fb)
     dev_fb = np.std(standtime_fb, ddof=1)
     print(f'mean_fb: {mean_fb:.2f} | std_fb: {dev_fb:.2f}')
-        
+    
 
 if cfg.mode == "forward_backward_optim":
     standtime_fb_optim = []
