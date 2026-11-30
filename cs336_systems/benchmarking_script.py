@@ -34,7 +34,7 @@ class Config:
     # profile
     w: int = 5
     n: int = 10
-    # mode: str = "only_forward"
+    mode: str = "only_forward"
 
 
 def parse_args() -> Config:
@@ -53,7 +53,7 @@ Generate a random batch of data
 x = torch.randint(0,cfg.vocab_size, (cfg.batch_size,cfg.context_length), device=device)
 y = torch.randint(0,cfg.vocab_size, (cfg.batch_size,cfg.context_length), device=device)
 
-model = build_model(cfg, device)
+model = build_model(cfg, device).to(device)
 optimizer = AdamW(model.parameters(), lr=cfg.lr, betas=(cfg.beta1, cfg.beta2), weight_decay=cfg.weight_decay)
 
 if cfg.mode == "only_forward":
@@ -70,7 +70,7 @@ if cfg.mode == "only_forward":
 
     mean_f = np.mean(standtime)
     dev_f = np.std(standtime, ddof=1)
-    print(f'mean_f: {mean_f:.2f} | std_f: {dev_f:.2f}')
+    print(f'mean_f: {mean_f:.6f} | std_f: {dev_f:.6f}')
 
 if cfg.mode == "forward_backward":
     standtime_fb = []
@@ -91,7 +91,7 @@ if cfg.mode == "forward_backward":
 
     mean_fb = np.mean(standtime_fb)
     dev_fb = np.std(standtime_fb, ddof=1)
-    print(f'mean_fb: {mean_fb:.2f} | std_fb: {dev_fb:.2f}')
+    print(f'mean_fb: {mean_fb:.6f} | std_fb: {dev_fb:.6f}')
     
 
 if cfg.mode == "forward_backward_optim":
@@ -115,6 +115,6 @@ if cfg.mode == "forward_backward_optim":
 
     mean_fb_optim = np.mean(standtime_fb_optim)
     dev_fb_optim = np.std(standtime_fb_optim, ddof=1)
-    print(f'mean_fb_optim: {mean_fb_optim:.2f} | dev_fb_optim: {dev_fb_optim:.2f}')
+    print(f'mean_fb_optim: {mean_fb_optim:.6f} | dev_fb_optim: {dev_fb_optim:.6f}')
 
 
