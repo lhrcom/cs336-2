@@ -38,7 +38,7 @@ class Config:
     w: int = 5
     n: int = 10
     mode: str = "forward_backward"
-    use_bf16: bool = True
+    use_bf16: str = "true"
 
 
 def parse_args() -> Config:
@@ -56,7 +56,7 @@ Generate a random batch of data
 '''
 ctx = (
     torch.autocast(device_type="cuda", dtype=torch.bfloat16)
-    if cfg.use_bf16
+    if cfg.use_bf16 == "true"
     else nullcontext()
 )
 x = torch.randint(0,cfg.vocab_size, (cfg.batch_size,cfg.context_length), device=device,dtype=torch.long)
