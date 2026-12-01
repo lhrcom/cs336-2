@@ -18,11 +18,13 @@ device = get_device()
 class Config:
  
     vocab_size: int = 10000
-    context_length: int = 512
-    d_model: int = 512
-    num_layers: int = 4
-    num_heads: int = 16         
-    d_ff: int = 1344
+    context_length: int = 128
+
+    d_model: int = 768
+    d_ff: int = 3072
+    num_layers: int = 12
+    num_heads: int = 12         
+    
     theta: float = 10000.0
     max_iters: int = 10000
     batch_size: int = 4
@@ -57,81 +59,57 @@ ctx = (
     if cfg.use_bf16
     else nullcontext()
 )
-x = torch.randint(0,cfg.vocab_size, (cfg.batch_size,cfg.context_length), device=device,dtype=torch.float32)
-y = torch.randint(0,cfg.vocab_size, (cfg.batch_size,cfg.context_length), device=device,dtype=torch.float32)
+x = torch.randint(0,cfg.vocab_size, (cfg.batch_size,cfg.context_length), device=device,dtype=torch.long)
+y = torch.randint(0,cfg.vocab_size, (cfg.batch_size,cfg.context_length), device=device,dtype=torch.long)
 
 model = build_model(cfg, device).to(device)
-# optimizer = AdamW(model.parameters(), lr=cfg.lr, betas=(cfg.beta1, cfg.beta2), weight_decay=cfg.weight_decay)
-
-# if cfg.mode == "only_forward":
-#     standtime = []
-#     for _ in range(cfg.w):
-#         model(x)
-#     torch.cuda.synchronize()
-#     for step in range(cfg.n):
-#         start = timeit.default_timer()
-#         model(x)
-#         torch.cuda.synchronize()
-#         end = timeit.default_timer()
-#         standtime.append(end - start)
-
-#     mean_f = np.mean(standtime)
-#     dev_f = np.std(standtime, ddof=1)
-#     print(f'mean_f: {mean_f:.6f} | std_f: {dev_f:.6f}')
+optimizer = AdamW(model.parameters(), lr=cfg.lr, betas=(cfg.beta1, cfg.beta2), weight_decay=cfg.weight_decay)
 
 if cfg.mode == "forward_backward":
-    fwd_times, bwd_times = [], []
+
     for _ in range(cfg.w):
         model.zero_grad(set_to_none=True)
         with ctx:
             logits = model(x)
             loss = cross_entropy(logits, y)
-        loss.backward()
+  
     torch.cuda.synchronize()
 
-    for step in range(cfg.n):
-        model.zero_grad(set_to_none=True)
-        t0 = timeit.default_timer()
-        with ctx:
-            logits = model(x)
-            loss = cross_entropy(logits, y)
-        torch.cuda.synchronize()
-        t1 = timeit.default_timer()
-        
-        loss.backward()
-        torch.cuda.synchronize()
-        t2 = timeit.default_timer()
-        fwd_times.append(t1-t0)
-        bwd_times.append(t2-t1)
+    torch.cuda.memory._record_memory_history(max_entries=1000000)
 
-    mean_fwd_times = np.mean(fwd_times)
-    dev_fwd_times = np.std(fwd_times, ddof=1)
-    mean_bwd_times = np.mean(bwd_times)
-    dev_bwd_times = np.std(bwd_times, ddof=1)
-    print(f'mean_fwd_times: {mean_fwd_times:.6f} | dev_fwd_times: {dev_fwd_times:.6f} | mean_bwd_times: {mean_bwd_times:.6f} | dev_bwd_times: {dev_bwd_times:.6f}')
+    model.zero_grad(set_to_none=True)
+    
+    with ctx:
+        logits = model(x)
+        loss = cross_entropy(logits, y)
+   
+
+    torch.cuda.synchronize()
+    torch.cuda.memory._dump_snapshot("forward_memory.pickle")
+    torch.cuda.memory._record_memory_history(enabled=None)
+
     
 
-# if cfg.mode == "forward_backward_optim":
-#     standtime_fb_optim = []
-#     for _ in range(cfg.w):
-#         loss = cross_entropy(model(x), y)
-#         optimizer.zero_grad()
-#         loss.backward()
-#         optimizer.step()    
-#         torch.cuda.synchronize()
-            
-#     for step in range(cfg.n):
-#         start = timeit.default_timer()
-#         loss = cross_entropy(model(x), y)
-#         optimizer.zero_grad()
-#         loss.backward()
-#         optimizer.step() 
-#         torch.cuda.synchronize()
-#         end = timeit.default_timer()
-#         standtime_fb_optim.append(end - start)
+if cfg.mode == "forward_backward_optim":
 
-#     mean_fb_optim = np.mean(standtime_fb_optim)
-#     dev_fb_optim = np.std(standtime_fb_optim, ddof=1)
-#     print(f'mean_fb_optim: {mean_fb_optim:.6f} | dev_fb_optim: {dev_fb_optim:.6f}')
+    for _ in range(cfg.w):
+        loss = cross_entropy(model(x), y)
+        optimizer.zero_grad()
+        loss.backward()
+        optimizer.step()    
+    torch.cuda.synchronize()
+            
+
+    torch.cuda.memory._record_memory_history(max_entries=1000000)
+
+    loss = cross_entropy(model(x), y)
+    optimizer.zero_grad()
+    loss.backward()
+    optimizer.step() 
+    torch.cuda.synchronize()
+    torch.cuda.memory._dump_snapshot("for_back_optim_memory.pickle")
+    torch.cuda.memory._record_memory_history(enabled=None)
+   
+    
 
 
