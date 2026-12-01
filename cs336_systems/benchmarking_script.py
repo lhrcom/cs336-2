@@ -9,6 +9,7 @@ from dataclasses import dataclass, fields
 import argparse
 from cs336_basics.model.loss_func import cross_entropy
 import timeit
+from contextlib import nullcontext
 
 torch.manual_seed(337)
 device = get_device()
@@ -34,7 +35,8 @@ class Config:
     # profile
     w: int = 5
     n: int = 10
-    mode: str = "only_forward"
+    mode: str = "forward_backward"
+    use_bf16: bool = True
 
 
 def parse_args() -> Config:
@@ -50,71 +52,86 @@ cfg = parse_args()
 '''
 Generate a random batch of data
 '''
-x = torch.randint(0,cfg.vocab_size, (cfg.batch_size,cfg.context_length), device=device)
-y = torch.randint(0,cfg.vocab_size, (cfg.batch_size,cfg.context_length), device=device)
+ctx = (
+    torch.autocast(device_type="cuda", dtype=torch.bfloat16)
+    if cfg.use_bf16
+    else nullcontext()
+)
+x = torch.randint(0,cfg.vocab_size, (cfg.batch_size,cfg.context_length), device=device,dtype=torch.float32)
+y = torch.randint(0,cfg.vocab_size, (cfg.batch_size,cfg.context_length), device=device,dtype=torch.float32)
 
 model = build_model(cfg, device).to(device)
-optimizer = AdamW(model.parameters(), lr=cfg.lr, betas=(cfg.beta1, cfg.beta2), weight_decay=cfg.weight_decay)
+# optimizer = AdamW(model.parameters(), lr=cfg.lr, betas=(cfg.beta1, cfg.beta2), weight_decay=cfg.weight_decay)
 
-if cfg.mode == "only_forward":
-    standtime = []
-    for _ in range(cfg.w):
-        model(x)
-    torch.cuda.synchronize()
-    for step in range(cfg.n):
-        start = timeit.default_timer()
-        model(x)
-        torch.cuda.synchronize()
-        end = timeit.default_timer()
-        standtime.append(end - start)
+# if cfg.mode == "only_forward":
+#     standtime = []
+#     for _ in range(cfg.w):
+#         model(x)
+#     torch.cuda.synchronize()
+#     for step in range(cfg.n):
+#         start = timeit.default_timer()
+#         model(x)
+#         torch.cuda.synchronize()
+#         end = timeit.default_timer()
+#         standtime.append(end - start)
 
-    mean_f = np.mean(standtime)
-    dev_f = np.std(standtime, ddof=1)
-    print(f'mean_f: {mean_f:.6f} | std_f: {dev_f:.6f}')
+#     mean_f = np.mean(standtime)
+#     dev_f = np.std(standtime, ddof=1)
+#     print(f'mean_f: {mean_f:.6f} | std_f: {dev_f:.6f}')
 
 if cfg.mode == "forward_backward":
-    standtime_fb = []
+    fwd_times, bwd_times = [], []
     for _ in range(cfg.w):
-        loss = cross_entropy(model(x), y)
-        optimizer.zero_grad()
-        loss.backward()        
-        torch.cuda.synchronize()
+        model.zero_grad(set_to_none=True)
+        with ctx:
+            logits = model(x)
+            loss = cross_entropy(logits, y)
+        loss.backward()
+    torch.cuda.synchronize()
 
     for step in range(cfg.n):
-        start = timeit.default_timer()
-        loss = cross_entropy(model(x), y)
-        optimizer.zero_grad()
+        model.zero_grad(set_to_none=True)
+        t0 = timeit.default_timer()
+        with ctx:
+            logits = model(x)
+            loss = cross_entropy(logits, y)
+        torch.cuda.synchronize()
+        t1 = timeit.default_timer()
+        
         loss.backward()
         torch.cuda.synchronize()
-        end = timeit.default_timer()
-        standtime_fb.append(end - start)
+        t2 = timeit.default_timer()
+        fwd_times.append(t1-t0)
+        bwd_times.append(t2-t1)
 
-    mean_fb = np.mean(standtime_fb)
-    dev_fb = np.std(standtime_fb, ddof=1)
-    print(f'mean_fb: {mean_fb:.6f} | std_fb: {dev_fb:.6f}')
+    mean_fwd_times = np.mean(fwd_times)
+    dev_fwd_times = np.std(fwd_times, ddof=1)
+    mean_bwd_times = np.mean(bwd_times)
+    dev_bwd_times = np.std(bwd_times, ddof=1)
+    print(f'mean_fwd_times: {mean_fwd_times:.6f} | dev_fwd_times: {dev_fwd_times:.6f} | mean_bwd_times: {mean_bwd_times:.6f} | dev_bwd_times: {dev_bwd_times:.6f}')
     
 
-if cfg.mode == "forward_backward_optim":
-    standtime_fb_optim = []
-    for _ in range(cfg.w):
-        loss = cross_entropy(model(x), y)
-        optimizer.zero_grad()
-        loss.backward()
-        optimizer.step()    
-        torch.cuda.synchronize()
+# if cfg.mode == "forward_backward_optim":
+#     standtime_fb_optim = []
+#     for _ in range(cfg.w):
+#         loss = cross_entropy(model(x), y)
+#         optimizer.zero_grad()
+#         loss.backward()
+#         optimizer.step()    
+#         torch.cuda.synchronize()
             
-    for step in range(cfg.n):
-        start = timeit.default_timer()
-        loss = cross_entropy(model(x), y)
-        optimizer.zero_grad()
-        loss.backward()
-        optimizer.step() 
-        torch.cuda.synchronize()
-        end = timeit.default_timer()
-        standtime_fb_optim.append(end - start)
+#     for step in range(cfg.n):
+#         start = timeit.default_timer()
+#         loss = cross_entropy(model(x), y)
+#         optimizer.zero_grad()
+#         loss.backward()
+#         optimizer.step() 
+#         torch.cuda.synchronize()
+#         end = timeit.default_timer()
+#         standtime_fb_optim.append(end - start)
 
-    mean_fb_optim = np.mean(standtime_fb_optim)
-    dev_fb_optim = np.std(standtime_fb_optim, ddof=1)
-    print(f'mean_fb_optim: {mean_fb_optim:.6f} | dev_fb_optim: {dev_fb_optim:.6f}')
+#     mean_fb_optim = np.mean(standtime_fb_optim)
+#     dev_fb_optim = np.std(standtime_fb_optim, ddof=1)
+#     print(f'mean_fb_optim: {mean_fb_optim:.6f} | dev_fb_optim: {dev_fb_optim:.6f}')
 
 
