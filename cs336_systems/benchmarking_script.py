@@ -1,7 +1,9 @@
 
+import cs336_basics
 from cs336_basics.model.optim_adamw import AdamW
 from cs336_basics.model.config import build_model, get_device
 import torch
+import torch.nn as nn
 import numpy as np
 from cs336_basics.paths import require
 from cs336_basics.model.loaddata import data_loading
@@ -9,7 +11,9 @@ from dataclasses import dataclass, fields
 import argparse
 from cs336_basics.model.loss_func import cross_entropy
 import timeit
-from contextlib import nullcontext
+import torch.cuda.nvtx as nvtx
+from cs336_basics.model.model_component import Linear,multihead_self_attention,RMSNorm,positionwise_feedforward,transformer_block,Embedding
+
 
 torch.manual_seed(337)
 device = get_device()
@@ -18,7 +22,7 @@ device = get_device()
 class Config:
  
     vocab_size: int = 10000
-    context_length: int = 128
+    context_length: int = 512
 
     d_model: int = 768
     d_ff: int = 3072
@@ -37,8 +41,8 @@ class Config:
     # profile
     w: int = 5
     n: int = 10
-    mode: str = "forward_backward"
-    use_bf16: str = "true"
+    
+    
 
 
 def parse_args() -> Config:
@@ -54,61 +58,56 @@ cfg = parse_args()
 '''
 Generate a random batch of data
 '''
-ctx = (
-    torch.autocast(device_type="cuda", dtype=torch.bfloat16)
-    if cfg.use_bf16 == "true"
-    else nullcontext()
-)
+
 x = torch.randint(0,cfg.vocab_size, (cfg.batch_size,cfg.context_length), device=device,dtype=torch.long)
 y = torch.randint(0,cfg.vocab_size, (cfg.batch_size,cfg.context_length), device=device,dtype=torch.long)
+
+@nvtx.range("transformer_lm")
+class ann_transformer_lm(nn.Module):
+    def __init__(self, vocab_size, context_length, d_model, num_layers, num_heads, d_ff, theta, device=None, dtype=None):
+        super().__init__()
+        self.token_embeddings = Embedding(vocab_size, d_model, device=device, dtype=dtype)
+        self.layers = nn.ModuleList(
+            transformer_block(d_model, num_heads, d_ff, theta, context_length, device=device, dtype=dtype)
+            for _ in range(num_layers)
+        )
+        self.ln_final = RMSNorm(d_model, device=device, dtype=dtype)
+        self.lm_head = Linear(d_model, vocab_size, device=device, dtype=dtype)
+
+    def forward(self, x, token_positions=None):
+        h = self.token_embeddings(x)
+        # x.shape:(b,seq,d_model)
+        for i, layer in enumerate(self.layers):
+            with torch.cuda.nvtx.range(f"TransformerBlock_{i}"):
+                h = layer(h, token_positions)
+        # x.shape:(b,seq,d_model)
+        return self.lm_head(self.ln_final(h))
+
+cs336_basics.model.model_component.transformer_lm = ann_transformer_lm
 
 model = build_model(cfg, device).to(device)
 optimizer = AdamW(model.parameters(), lr=cfg.lr, betas=(cfg.beta1, cfg.beta2), weight_decay=cfg.weight_decay)
 
-if cfg.mode == "forward_backward":
-
-    for _ in range(cfg.w):
-        model.zero_grad(set_to_none=True)
-        with ctx:
-            logits = model(x)
-            loss = cross_entropy(logits, y)
-  
-    torch.cuda.synchronize()
-
-    torch.cuda.memory._record_memory_history(max_entries=1000000)
-
-    model.zero_grad(set_to_none=True)
-    
-    with ctx:
-        logits = model(x)
-        loss = cross_entropy(logits, y)
-   
-
-    torch.cuda.synchronize()
-    torch.cuda.memory._dump_snapshot("forward_memory.pickle")
-    torch.cuda.memory._record_memory_history(enabled=None)
-
-    
 
 if cfg.mode == "forward_backward_optim":
 
     for _ in range(cfg.w):
-        loss = cross_entropy(model(x), y)
         optimizer.zero_grad()
+        loss = cross_entropy(model(x), y)
         loss.backward()
         optimizer.step()    
     torch.cuda.synchronize()
-            
+    with torch.cuda.nvtx.range("measure"):
+        with torch.autograd.profiler.emit_nvtx():     
+            with nvtx.range("forward"):
+                optimizer.zero_grad()
+                logits = model(x)
+                loss = cross_entropy(logits, y)
+            with nvtx.range("backward"):
+                loss.backward()
+            optimizer.step() 
+        torch.cuda.synchronize()
 
-    torch.cuda.memory._record_memory_history(max_entries=1000000)
-
-    loss = cross_entropy(model(x), y)
-    optimizer.zero_grad()
-    loss.backward()
-    optimizer.step() 
-    torch.cuda.synchronize()
-    torch.cuda.memory._dump_snapshot("for_back_optim_memory.pickle")
-    torch.cuda.memory._record_memory_history(enabled=None)
    
     
 
