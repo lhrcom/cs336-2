@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.12, <3.14"
 resolution-markers = [
     "sys_platform == 'win32'",
@@ -134,7 +134,7 @@ wheels = [
 [[package]]
 name = "cs336-basics"
 version = "26.0.0"
-source = { editable = "../assignment1-basics" }
+source = { editable = "/home/micheal/cs336-1" }
 dependencies = [
     { name = "einops" },
     { name = "einx" },
@@ -191,7 +191,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "cs336-basics", editable = "../assignment1-basics" },
+    { name = "cs336-basics", editable = "/home/micheal/cs336-1" },
     { name = "humanfriendly" },
     { name = "matplotlib" },
     { name = "numpy" },
