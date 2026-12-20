@@ -1,4 +1,4 @@
-# CS336 Spring 2026 Assignment 2: Systems
+# LLM Systems & Parallelism: Custom Triton Kernels and Distributed Training
 
 Implementation, benchmarks, and profiling writeups for **Stanford CS336 (Language Modeling from Scratch) — Assignment 2: Systems**.
 
